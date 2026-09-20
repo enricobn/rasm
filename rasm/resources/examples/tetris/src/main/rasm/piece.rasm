@@ -1,0 +1,180 @@
+@json()
+pub enum Tetromino {
+    I,
+    O,
+    T,
+    S,
+    Z,
+    J,
+    L
+}
+
+pub struct Cell {
+    x: int,
+    y: int
+}
+
+pub struct Piece {
+    kind: Tetromino,
+    rotation: int,
+    x: int,
+    y: int
+}
+
+pub fn randomTetromino() -> Tetromino {
+    let r = random(7)
+    if(r.eq(0), { I() },
+    {
+        if(r.eq(1), { O() },
+        {
+            if(r.eq(2), { T() },
+            {
+                if(r.eq(3), { S() },
+                {
+                    if(r.eq(4), { Z() },
+                    {
+                        if(r.eq(5), { J() },
+                        { L() })
+                    })
+                })
+            })
+        })
+    })
+}
+
+pub fn randomPiece(spawnX: int, spawnY: int) -> Piece {
+    Piece(randomTetromino(), 0, spawnX, spawnY)
+}
+
+pub fn pieceColor(kind: Tetromino) -> RGBAColor {
+    match(kind,
+        { RGBAColor(0, 255, 255, 255) },
+        { RGBAColor(255, 255, 0, 255) },
+        { RGBAColor(128, 0, 128, 255) },
+        { RGBAColor(0, 255, 0, 255) },
+        { RGBAColor(255, 0, 0, 255) },
+        { RGBAColor(0, 0, 255, 255) },
+        { RGBAColor(255, 165, 0, 255) }
+    )
+}
+
+pub fn cellsForPiece(piece: Piece) -> Vec<Cell> {
+    let rel = relativeCells(piece.kind, piece.rotation)
+    rel.map(fn(c) { Cell(c.x.add(piece.x), c.y.add(piece.y)) })
+}
+
+pub fn relativeCells(kind: Tetromino, rotation: int) -> Vec<Cell> {
+    match(kind,
+        fn() { iCells(rotation) },
+        fn() { oCells(rotation) },
+        fn() { tCells(rotation) },
+        fn() { sCells(rotation) },
+        fn() { zCells(rotation) },
+        fn() { jCells(rotation) },
+        fn() { lCells(rotation) }
+    )
+}
+
+fn iCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(0, 1), Cell(1, 1), Cell(2, 1), Cell(3, 1)) },
+    r.eq(1), { vecOf(Cell(2, 0), Cell(2, 1), Cell(2, 2), Cell(2, 3)) },
+    r.eq(2), { vecOf(Cell(0, 2), Cell(1, 2), Cell(2, 2), Cell(3, 2)) },
+    { vecOf(Cell(1, 0), Cell(1, 1), Cell(1, 2), Cell(1, 3)) })
+}
+
+fn oCells(rotation: int) -> Vec<Cell> {
+    vecOf(Cell(1, 0), Cell(2, 0), Cell(1, 1), Cell(2, 1))
+}
+
+fn tCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(1, 0), Cell(0, 1), Cell(1, 1), Cell(2, 1)) },
+    r.eq(1), { vecOf(Cell(1, 0), Cell(1, 1), Cell(2, 1), Cell(1, 2)) },
+    r.eq(2), { vecOf(Cell(0, 1), Cell(1, 1), Cell(2, 1), Cell(1, 2)) },
+    { vecOf(Cell(1, 0), Cell(0, 1), Cell(1, 1), Cell(1, 2)) })
+}
+
+fn sCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(1, 0), Cell(2, 0), Cell(0, 1), Cell(1, 1)) },
+    r.eq(1), { vecOf(Cell(1, 0), Cell(1, 1), Cell(2, 1), Cell(2, 2)) },
+    r.eq(2), { vecOf(Cell(1, 1), Cell(2, 1), Cell(0, 2), Cell(1, 2)) },
+    { vecOf(Cell(0, 0), Cell(0, 1), Cell(1, 1), Cell(1, 2)) })
+}
+
+fn zCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(0, 0), Cell(1, 0), Cell(1, 1), Cell(2, 1)) },
+    r.eq(1), { vecOf(Cell(2, 0), Cell(1, 1), Cell(2, 1), Cell(1, 2)) },
+    r.eq(2), { vecOf(Cell(0, 1), Cell(1, 1), Cell(1, 2), Cell(2, 2)) },
+    { vecOf(Cell(1, 0), Cell(0, 1), Cell(1, 1), Cell(0, 2)) })
+}
+
+fn jCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(0, 0), Cell(0, 1), Cell(1, 1), Cell(2, 1)) },
+    r.eq(1), { vecOf(Cell(1, 0), Cell(2, 0), Cell(1, 1), Cell(1, 2)) },
+    r.eq(2), { vecOf(Cell(0, 1), Cell(1, 1), Cell(2, 1), Cell(2, 2)) },
+    { vecOf(Cell(1, 0), Cell(1, 1), Cell(0, 2), Cell(1, 2)) })
+}
+
+fn lCells(rotation: int) -> Vec<Cell> {
+    let r = rotation.mod4()
+    if(r.eq(0), { vecOf(Cell(2, 0), Cell(0, 1), Cell(1, 1), Cell(2, 1)) },
+    r.eq(1), { vecOf(Cell(1, 0), Cell(1, 1), Cell(1, 2), Cell(2, 2)) },
+    r.eq(2), { vecOf(Cell(0, 1), Cell(1, 1), Cell(2, 1), Cell(0, 2)) },
+    { vecOf(Cell(0, 0), Cell(1, 0), Cell(1, 1), Cell(1, 2)) })
+}
+
+fn mod4(n: int) -> int {
+    let m = n.sub(n.div(4).mul(4))
+    if(m.less(0), { m.add(4) }, { m })
+}
+
+pub fn rotate(piece: Piece, clockwise: bool) -> Piece {
+    let newRot = if(clockwise, { piece.rotation.add(1) }, { piece.rotation.sub(1) })
+    // normalize 0..3 via mod4 in relativeCells, but keep normalized here too
+    let norm = newRot.mod4()
+    Piece(piece.kind, norm, piece.x, piece.y)
+}
+
+pub fn movePiece(piece: Piece, dx: int, dy: int) -> Piece {
+    Piece(piece.kind, piece.rotation, piece.x.add(dx), piece.y.add(dy))
+}
+
+pub fn pieceKindToInt(kind: Tetromino) -> int {
+    match(kind,
+        { 1 },
+        { 2 },
+        { 3 },
+        { 4 },
+        { 5 },
+        { 6 },
+        { 7 }
+    )
+}
+
+pub fn intToPieceKind(n: int) -> Tetromino {
+    if(n.eq(1), { I() },
+    {
+        if(n.eq(2), { O() },
+        {
+            if(n.eq(3), { T() },
+            {
+                if(n.eq(4), { S() },
+                {
+                    if(n.eq(5), { Z() },
+                    {
+                        if(n.eq(6), { J() },
+                        { L() })
+                    })
+                })
+            })
+        })
+    })
+}
+
+pub fn kindToColorValue(kind: Tetromino) -> int {
+    pieceKindToInt(kind)
+}

@@ -1,0 +1,112 @@
+@json()
+pub struct Board {
+    cells: Vec<int>,
+    width: int,
+    height: int
+}
+
+pub fn emptyBoard() -> Board {
+    let size = BOARDW.mul(BOARDH)
+    let cells = vecRange(0, size).map(fn(i) { 0 })
+    Board(cells, BOARDW, BOARDH)
+}
+
+pub fn boardGet(board: Board, x: int, y: int) -> int {
+    if(x.less(0).or(x.greaterOrEqual(board.width)).or(y.less(0)).or(y.greaterOrEqual(board.height)), { -1 },
+    {
+        let idx = y.mul(board.width).add(x)
+        board.cells.get(idx).getOrElse(-1)
+    })
+}
+
+pub fn boardSet(board: Board, x: int, y: int, v: int) -> Board {
+    if(x.less(0).or(x.greaterOrEqual(board.width)).or(y.less(0)).or(y.greaterOrEqual(board.height)), { board },
+    {
+        let idx = y.mul(board.width).add(x)
+        let newCells = board.cells.enumerate.map(fn(e) {
+            if(e.index.eq(idx), { v }, { e.value })
+        })
+        Board(newCells, board.width, board.height)
+    })
+}
+
+pub fn isEmpty(board: Board, x: int, y: int) -> bool {
+    boardGet(board, x, y).eq(0)
+}
+
+pub fn isOccupied(board: Board, x: int, y: int) -> bool {
+    let v = boardGet(board, x, y)
+    v.greater(0)
+}
+
+pub fn collides(board: Board, piece: Piece) -> bool {
+    let cells = cellsForPiece(piece)
+    cells.anyMatch(fn(c) {
+        let x = c.x
+        let y = c.y
+        if(x.less(0).or(x.greaterOrEqual(board.width)).or(y.greaterOrEqual(board.height)), { true },
+        y.less(0), { false },
+        { isOccupied(board, x, y) })
+    })
+}
+
+pub fn lockPiece(board: Board, piece: Piece) -> Board {
+    let cells = cellsForPiece(piece)
+    let colorVal = pieceKindToInt(piece.kind)
+    cells.foldLeft(board, fn(b, c) {
+        if(c.y.less(0), { b }, { boardSet(b, c.x, c.y, colorVal) })
+    })
+}
+
+pub fn isLineFull(board: Board, y: int) -> bool {
+    vecRange(0, board.width).allMatch(fn(x) { isOccupied(board, x, y) })
+}
+
+pub fn isLineEmpty(board: Board, y: int) -> bool {
+    vecRange(0, board.width).allMatch(fn(x) { boardGet(board, x, y).eq(0) })
+}
+
+pub fn clearLines(board: Board) -> Pair<Board,int> {
+    let fullLines = vecRange(0, board.height).filter(fn(y) { isLineFull(board, y) })
+    let cleared = fullLines.len
+
+    if(cleared.eq(0), { Pair(board, 0) },
+    {
+        // collect non-full rows from bottom to top? Build new cells top-down
+        let remainingRows = vecRange(0, board.height).filter(fn(y) { isLineFull(board, y).not })
+        // remainingRows are y indices of rows to keep, in order 0..H-1
+        // We need to create new board with cleared empty rows on top and remaining rows at bottom
+        let newCells = vecRange(0, board.height).fmap(fn(newY) {
+            let sourceRowIndex = newY.sub(cleared)
+            // for newY < cleared -> empty row
+            // for newY >= cleared -> take from remainingRows[newY - cleared]
+            if(newY.less(cleared), {
+                vecRange(0, board.width).map(fn(x) { 0 })
+            }, {
+                let srcYOpt = remainingRows.get(newY.sub(cleared))
+                srcYOpt.match(fn(srcY) {
+                    vecRange(0, board.width).map(fn(x) { boardGet(board, x, srcY) })
+                }, { vecRange(0, board.width).map(fn(x) { 0 }) })
+            })
+        })
+        // fmap flattened already? we used fmap which flattens Vec<Vec<int>> to Vec<int>
+        // Actually we mapped each newY to Vec<int> (row), then fmap flattens
+        let flat = newCells
+        // newCells is already flat due to fmap, but check: fmap = map+flatten
+        // So flat is Vec<int> size H*W
+        Pair(Board(flat, board.width, board.height), cleared)
+    })
+}
+
+// helper to get color value at position for rendering
+pub fn cellValue(board: Board, x: int, y: int) -> int {
+    boardGet(board, x, y)
+}
+
+pub fn greaterOrEqual(a: int, b: int) -> bool {
+    a.greater(b).or(a.eq(b))
+}
+
+pub fn lessOrEqual(a: int, b: int) -> bool {
+    a.less(b).or(a.eq(b))
+}

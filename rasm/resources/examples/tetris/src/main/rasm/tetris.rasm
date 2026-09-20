@@ -1,0 +1,239 @@
+pub enum GameResult {
+    Play(state: TetrisState),
+    End(score: int)
+}
+
+@json()
+pub struct HighScore {
+    score: int,
+    time: TimeVal
+}
+
+@json()
+pub struct State {
+    keys: Vec<int>,
+    stage: Stage,
+    highScores: Vec<HighScore>
+}
+
+@json()
+pub enum Stage {
+    Menu(menuState: MenuState),
+    Game(gameState: TetrisState)
+}
+
+pub struct Colors {
+    black: RGBAColor,
+    blue: RGBAColor,
+    green: RGBAColor,
+    red: RGBAColor,
+    yellow: RGBAColor,
+    white: RGBAColor
+}
+
+pub fn Colors() -> Colors {
+    Colors(
+        RGBAColor(0, 0, 0, 255),
+        RGBAColor(0, 0, 255, 255),
+        RGBAColor(0, 255, 0, 255),
+        RGBAColor(255, 0, 0, 255),
+        RGBAColor(255, 255, 0, 255),
+        RGBAColor(255, 255, 255, 255)
+    )
+}
+
+enum Message {
+    KeyPressed(scancode: int),
+    KeyReleased(scancode: int),
+    Quit,
+    Tick
+}
+
+pub const WIDTH = 500
+pub const HEIGHT = 660
+pub const CELLSIZE = 28
+pub const BOARDW = 10
+pub const BOARDH = 20
+pub const BOARDPIXELW = 280
+pub const BOARDPIXELH = 560
+pub const BOARDOFFSETX = 10
+pub const BOARDOFFSETY = 40
+pub const HEADERH = 30
+pub const COLORS = Colors()
+pub const FONT = "DejaVuSerif"
+
+let highScores = loadHighScores()
+let initialState = State(Vec(), Menu(MenuState(highScores)), highScores)
+
+Rasm2DApplication()
+.width(WIDTH)
+.height(HEIGHT)
+.title("Tetris - RASM")
+.loadFont(FONT, resource("DejaVuSerif.ttf"), 20)
+.run(initialState, update, render, subscriptions)
+
+fn update(state: State, message: Message) -> State {
+    let keys = state.keys
+    let stage = state.stage
+    let highScores = state.highScores
+
+    let newKeys = message.match(
+        fn(scancode) {
+            keys.push(scancode)
+        }, fn(scancode) {
+            keys.filter(neq.curry(scancode))
+        }, fn() {
+            exitMain(0)
+            Vec()
+        }, {
+           keys 
+        })
+
+    match(stage, 
+        fn(menuState) {
+            let newStage = updateMenu(newKeys, menuState)
+            State(newKeys, newStage, highScores)
+        }, 
+        fn(gameState) {
+            if(gameState.gameOver, {
+                // check restart: space or R
+                let restart = newKeys.count(eq.curry(44)).greater(0).or(newKeys.count(eq.curry(21)).greater(0))
+                if(restart, {
+                    State(Vec(), Game(initialTetrisState()), highScores)
+                }, {
+                    // stay in game over, still update for rendering but not logic
+                    State(newKeys, Game(gameState), highScores)
+                })
+            }, {
+                let newGameState = updateGame(newKeys, gameState)
+                // check if we just transitioned to gameOver, save score?
+                if(newGameState.gameOver, {
+                    let newHighScores = highScores.add(newGameState.score)
+                    writeHighScores(newHighScores)
+                    State(newKeys, Game(newGameState), newHighScores)
+                }, {
+                    State(newKeys, Game(newGameState), highScores)
+                })
+            })
+        }
+    )
+}
+
+fn add(highScores: Vec<HighScore>, score: int) -> Vec<HighScore> {
+    highScores.push(HighScore(score, now()))
+}
+
+fn render(graphics: Rasm2DGraphics, state: State) {
+    graphics.setColor(COLORS.black)
+    graphics.clear()
+
+    state.stage.match(
+        fn(menuState) { renderMenu(graphics, menuState)}, 
+        fn(gameState) { renderGame(graphics, gameState)}
+    )
+}
+
+fn subscriptions(events: Rasm2DEvents) -> Vec<Message> {
+    if(events.quit().or(events.keyPressed(41)), {
+        vecOf(Quit())
+    }, {
+        let keys = events.keyPressed.map(KeyPressed)
+            .add(events.keyReleased.map(KeyReleased))
+        iif(keys.isEmpty, vecOf(Tick()), keys)
+    })
+}
+
+fn loadHighScores() -> Vec<HighScore> {
+    if(fileExists("scores_tetris.txt"), {
+        readFile("scores_tetris.txt").match(fn(scores) {
+            let lines = scores.lines
+            lines.fmap(fn(line) {
+                let splitted = line.splitToList(',')
+                splitted.map3(fn(score, sec, nano) {
+                    score.toInt.fmap(fn(sc) {
+                        sec.toInt.fmap(fn(s) {
+                            nano.toInt.map(fn(n) {
+                                HighScore(sc, TimeVal(s, n))
+                            })
+                        })
+                    })
+                }).flatten.toList
+            }).toVec
+        }, fn(err) {
+            println("Error reading scores_tetris.txt:".append(err))
+            Vec()
+        })
+    }, Vec)
+}
+
+fn writeHighScores(highScores: Vec<HighScore>) {
+    createFile("scores_tetris.txt", fn(file) {
+        highScores.foldLeft(Option::None<IOError>(), fn(accum, actual) {
+            accum.orElse({ print(file, actual.score) })
+                .orElse({ print(file, ",") })
+                .orElse({ print(file, actual.time.sec) })
+                .orElse({ print(file, ",") })
+                .orElse({ println(file, actual.time.nano) })
+        })
+    }).match(
+        fn(err) {
+            println("Error creating scores_tetris.txt: ".append(err))
+            exitMain(1)
+        },
+        fn() { }, 
+    )
+}
+
+// menu helpers
+
+@json()
+pub struct MenuState {
+    highScores: Vec<HighScore>
+}
+
+pub fn updateMenu(keys: Vec<int>, menuState: MenuState) -> Stage {
+    let spacePressed = count(keys, eq.curry(44))
+    if(eq(spacePressed, 0), {
+        Menu(menuState)
+    }, {
+        Game(initialTetrisState())
+    })
+}
+
+pub fn renderMenu(ren: Rasm2DGraphics, menuState : MenuState) {
+    ren.renderText(FONT, "RASM TETRIS", COLORS.green, 180, 80)
+    ren.renderText(FONT, "Controls:", COLORS.white, 180, 120)
+    ren.renderText(FONT, "Arrow keys: move left/right/down", COLORS.white, 80, 150)
+    ren.renderText(FONT, "Up: rotate   Space: hard drop", COLORS.white, 80, 180)
+    ren.renderText(FONT, "ESC: quit", COLORS.white, 80, 210)
+
+    let highScores = menuState.highScores.sort(fn(h1, h2) {
+        let s1 = score(h1)
+        let s2 = score(h2)
+        cmp(s2, s1)
+    }).take(10)
+
+    let last = menuState.highScores.sort(fn(h1, h2) {
+         let t1 = time(h1)
+         let t2 = time(h2)
+         cmp(t2, t1)
+     }).first
+
+    ren.renderText(FONT, "High Scores:", COLORS.yellow, 180, 260)
+
+    forEach(enumerate(highScores), fn(enumerateEntry) {
+        let index = enumerateEntry.index
+        let highScore = enumerateEntry.value
+        let score = highScore.score
+
+        let color = match(last, fn(h) {
+            iif(eq(h.time, highScore.time), COLORS.yellow, COLORS.blue)
+        }, { COLORS.blue})
+
+        let sScore = padLeft(toString(score), 8)
+        let y = add(300, mul(index, 24))
+        ren.renderText(FONT, sScore, color, 180, y)
+    })
+
+    ren.renderText(FONT, "Press SPACE to start", COLORS.red, 160, 580)
+}

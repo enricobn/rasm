@@ -1,0 +1,286 @@
+@json()
+pub struct TetrisState {
+    board: Board,
+    current: Piece,
+    next: Piece,
+    score: int,
+    lines: int,
+    level: int,
+    fallTime: TimeVal,
+    lastMoveTime: TimeVal,
+    gameOver: bool,
+    fps: FPS
+}
+
+@json()
+pub struct FPS {
+    frameCount: int,
+    lastFPSUpdate: TimeVal,
+    fps: int
+}
+
+pub fn fpsUpdate(fps: FPS) -> FPS {
+    let nowVal = now()
+    let et = elapsedTime(nowVal, fps.lastFPSUpdate)
+    if (greater(et, 1000000),
+        {
+            let newFps = fps.frameCount.divf(et).mul(1000000).toInt.getOrElse(fps.fps)
+            FPS(0, nowVal, newFps)
+        },
+        { fps.frameCount(fps.frameCount.add(1))}
+    )
+}
+
+const SPAWNX = 3
+const SPAWNY = 0
+const INITIALFALLDELAY = 600000
+const MINFALLDELAY = 80000
+const FALLSPEEDUPPERLEVEL = 40000
+const MOVEDELAY = 90000
+
+pub fn initialTetrisState() -> TetrisState {
+    let board = emptyBoard()
+    let cur = randomPiece(SPAWNX, SPAWNY)
+    let nxt = randomPiece(SPAWNX, SPAWNY)
+    let t = now()
+    TetrisState(board, cur, nxt, 0, 0, 1, t, t, false, FPS(0, t, 0))
+}
+
+pub fn fallDelay(level: int) -> int {
+    let d = INITIALFALLDELAY.sub(level.sub(1).mul(FALLSPEEDUPPERLEVEL))
+    if(d.less(MINFALLDELAY), { MINFALLDELAY }, { d })
+}
+
+pub fn scoreForLines(cleared: int, level: int) -> int {
+    let base = if(cleared.eq(1), { 100 },
+        cleared.eq(2), { 300 },
+        cleared.eq(3), { 500 },
+        cleared.eq(4), { 800 },
+        { 0 })
+    base.mul(level)
+}
+
+pub fn tryMove(board: Board, piece: Piece, dx: int, dy: int) -> Option<Piece> {
+    let moved = movePiece(piece, dx, dy)
+    if(collides(board, moved), { Option::None() }, { Some(moved) })
+}
+
+pub fn tryRotate(board: Board, piece: Piece, clockwise: bool) -> Option<Piece> {
+    let rotated = rotate(piece, clockwise)
+    // simple wall kicks: try original, left 1, right 1, up 1
+    let candidates = vecOf(rotated, movePiece(rotated, -1, 0), movePiece(rotated, 1, 0), movePiece(rotated, 0, -1), movePiece(rotated, -1, -1), movePiece(rotated, 1, -1))
+    candidates.filter(fn(p) { collides(board, p).not }).first
+}
+
+pub fn hardDrop(board: Board, piece: Piece) -> Piece {
+    let next = movePiece(piece, 0, 1)
+    if(collides(board, next), { piece }, { hardDrop(board, next) })
+}
+
+pub fn spawnNext(state: TetrisState) -> TetrisState {
+    let board = state.board
+    let nextPiece = state.next
+    let newNext = randomPiece(SPAWNX, SPAWNY)
+    // check game over: if nextPiece collides immediately, game over
+    if(collides(board, nextPiece), {
+        state.gameOver(true).fallTime(now())
+    }, {
+        state.current(nextPiece).next(newNext).fallTime(now())
+    })
+}
+
+pub fn lockAndClear(state: TetrisState) -> TetrisState {
+    let boardAfterLock = lockPiece(state.board, state.current)
+    let clearedPair = clearLines(boardAfterLock)
+    let newBoard = clearedPair.first
+    let cleared = clearedPair.second
+
+    let addedScore = scoreForLines(cleared, state.level)
+    let newLines = state.lines.add(cleared)
+    let newLevel = newLines.div(10).add(1)
+    let newScore = state.score.add(addedScore)
+
+    let tmpState = state.board(newBoard).score(newScore).lines(newLines).level(newLevel)
+    spawnNext(tmpState)
+}
+
+pub fn updateGame(keys: Vec<int>, state: TetrisState) -> TetrisState {
+    if(state.gameOver, { state.fps(fpsUpdate(state.fps)) }, {
+        let nowVal = now()
+        let fps = fpsUpdate(state.fps)
+
+        // handle horizontal movement with throttling
+        let moveElapsed = elapsedTime(nowVal, state.lastMoveTime)
+        let canMove = moveElapsed.greater(MOVEDELAY)
+
+        let leftCount = keys.count(eq.curry(80))
+        let rightCount = keys.count(eq.curry(79))
+        let downCount = keys.count(eq.curry(81))
+
+        let horizontal = leftCount.mul(-1).add(rightCount)
+
+        let stateAfterH = if(canMove.and(horizontal.eq(-1)), {
+            tryMove(state.board, state.current, -1, 0).match(fn(p) {
+                state.current(p).lastMoveTime(nowVal).fps(fps)
+            }, { state.fps(fps) })
+        }, canMove.and(horizontal.eq(1)), {
+            tryMove(state.board, state.current, 1, 0).match(fn(p) {
+                state.current(p).lastMoveTime(nowVal).fps(fps)
+            }, { state.fps(fps) })
+        }, downCount.greater(0).and(canMove), {
+            tryMove(state.board, state.current, 0, 1).match(fn(p) {
+                // soft drop gives small score
+                state.current(p).lastMoveTime(nowVal).score(state.score.add(1)).fps(fps)
+            }, {
+                // cannot move down -> lock
+                let locked = lockAndClear(state.fps(fps))
+                locked.lastMoveTime(nowVal)
+            })
+        }, { state.fps(fps) })
+
+        // rotation: check keys for up (82) or space? we treat single press per frame via count but need edge detection
+        // For simplicity, rotate if up key is held and canMove, but we already used canMove for horizontal,
+        // let's allow rotation every MOVEDELAY as well, separate check
+        let upCount = keys.count(eq.curry(82))
+        let spaceCount = keys.count(eq.curry(44))
+
+        let stateAfterRot = if(upCount.greater(0).and(canMove) , {
+            tryRotate(stateAfterH.board, stateAfterH.current, true).match(fn(p) {
+                stateAfterH.current(p).lastMoveTime(nowVal)
+            }, { stateAfterH })
+        }, spaceCount.greater(0).and(canMove), {
+            // hard drop
+            let dropped = hardDrop(stateAfterH.board, stateAfterH.current)
+            let withDropped = stateAfterH.current(dropped).lastMoveTime(nowVal)
+            let dropDistance = dropped.y.sub(state.current.y)
+            let bonus = dropDistance.mul(2)
+            withDropped.score(withDropped.score.add(bonus))
+        }, { stateAfterH })
+
+        // gravity
+        let fallElapsed = elapsedTime(nowVal, stateAfterRot.fallTime)
+        let delay = fallDelay(stateAfterRot.level)
+
+        if(fallElapsed.greater(delay), {
+            tryMove(stateAfterRot.board, stateAfterRot.current, 0, 1).match(fn(p) {
+                stateAfterRot.current(p).fallTime(nowVal)
+            }, {
+                // lock piece
+                let locked = lockAndClear(stateAfterRot)
+                locked.fallTime(nowVal)
+            })
+        }, { stateAfterRot })
+    })
+}
+
+pub fn renderGame(graphics: Rasm2DGraphics, state: TetrisState) {
+    let board = state.board
+
+    // draw board background
+    graphics.setColor(RGBAColor(20, 20, 20, 255))
+    graphics.fillRect(0, HEADERH, BOARDPIXELW, BOARDPIXELH)
+    graphics.setColor(RGBAColor(50, 50, 50, 255))
+    // border
+    graphics.fillRect(BOARDOFFSETX.sub(2), BOARDOFFSETY.sub(2), BOARDPIXELW.add(4), BOARDPIXELH.add(4))
+    graphics.setColor(RGBAColor(10, 10, 10, 255))
+    graphics.fillRect(BOARDOFFSETX, BOARDOFFSETY, BOARDPIXELW, BOARDPIXELH)
+
+    // draw locked cells
+    vecRange(0, BOARDH).forEach(fn(y) {
+        vecRange(0, BOARDW).forEach(fn(x) {
+            let v = cellValue(board, x, y)
+            if(v.greater(0), {
+                let color = intToColor(v)
+                graphics.setColor(color)
+                let px = BOARDOFFSETX.add(x.mul(CELLSIZE).add(1))
+                let py = BOARDOFFSETY.add(y.mul(CELLSIZE).add(1))
+                graphics.fillRect(px, py, CELLSIZE.sub(2), CELLSIZE.sub(2))
+            }, {})
+        })
+    })
+
+    // draw current piece
+    let curCells = cellsForPiece(state.current)
+    let curColor = pieceColor(state.current.kind)
+    graphics.setColor(curColor)
+    curCells.forEach(fn(c) {
+        if(c.y.greaterOrEqual(0), {
+            let px = BOARDOFFSETX.add(c.x.mul(CELLSIZE).add(1))
+            let py = BOARDOFFSETY.add(c.y.mul(CELLSIZE).add(1))
+            // check inside board bounds for rendering
+            if(c.x.greaterOrEqual(0).and(c.x.less(BOARDW)).and(c.y.less(BOARDH)), {
+                graphics.fillRect(px, py, CELLSIZE.sub(2), CELLSIZE.sub(2))
+            }, {})
+        }, {})
+    })
+
+    // ghost piece
+    let ghost = hardDrop(board, state.current)
+    if(ghost.y.eq(state.current.y).not, {
+        graphics.setColor(RGBAColor(255, 255, 255, 40))
+        cellsForPiece(ghost).forEach(fn(c) {
+            if(c.y.greaterOrEqual(0), {
+                let px = BOARDOFFSETX.add(c.x.mul(CELLSIZE).add(1))
+                let py = BOARDOFFSETY.add(c.y.mul(CELLSIZE).add(1))
+                if(c.x.greaterOrEqual(0).and(c.x.less(BOARDW)).and(c.y.less(BOARDH)), {
+                    graphics.fillRect(px, py, CELLSIZE.sub(2), CELLSIZE.sub(2))
+                }, {})
+            }, {})
+        })
+    }, {})
+
+    // sidebar UI
+    let sidebarX = BOARDOFFSETX.add(BOARDPIXELW).add(20)
+    graphics.setColor(COLORS.blue)
+    graphics.fillRect(0, 0, WIDTH, HEADERH)
+    graphics.renderText(FONT, "Score: ".append(state.score), COLORS.green, 10, 4)
+    graphics.renderText(FONT, "Lines: ".append(state.lines), COLORS.green, 150, 4)
+    graphics.renderText(FONT, "Level: ".append(state.level), COLORS.green, 270, 4)
+    graphics.renderText(FONT, "FPS: ".append(state.fps.fps), COLORS.green, 380, 4)
+
+    graphics.setColor(COLORS.white)
+    graphics.renderText(FONT, "Next:", COLORS.yellow, sidebarX, BOARDOFFSETY)
+    // next piece preview
+    let nextCells = relativeCells(state.next.kind, state.next.rotation)
+    let nextColor = pieceColor(state.next.kind)
+    graphics.setColor(nextColor)
+    nextCells.forEach(fn(c) {
+        let px = sidebarX.add(c.x.mul(CELLSIZE).add(10))
+        let py = BOARDOFFSETY.add(30).add(c.y.mul(CELLSIZE))
+        graphics.fillRect(px, py, CELLSIZE.sub(2), CELLSIZE.sub(2))
+    })
+
+    // controls hint
+    graphics.setColor(COLORS.white)
+    graphics.renderText(FONT, "Arrows: move", COLORS.white, sidebarX, BOARDOFFSETY.add(120))
+    graphics.renderText(FONT, "Up: rotate", COLORS.white, sidebarX, BOARDOFFSETY.add(150))
+    graphics.renderText(FONT, "Space: drop", COLORS.white, sidebarX, BOARDOFFSETY.add(180))
+    graphics.renderText(FONT, "ESC: quit", COLORS.white, sidebarX, BOARDOFFSETY.add(210))
+
+    if(state.gameOver, {
+        graphics.setColor(RGBAColor(0, 0, 0, 180))
+        graphics.fillRect(WIDTH.div(2).sub(120), HEIGHT.div(2).sub(40), 240, 80)
+        graphics.renderText(FONT, "GAME OVER", COLORS.red, WIDTH.div(2).sub(60), HEIGHT.div(2).sub(20))
+        graphics.renderText(FONT, "Space: restart", COLORS.white, WIDTH.div(2).sub(70), HEIGHT.div(2).add(10))
+    }, {})
+}
+
+pub fn intToColor(v: int) -> RGBAColor {
+    if(v.eq(1), { RGBAColor(0, 255, 255, 255) },
+    {
+        if(v.eq(2), { RGBAColor(255, 255, 0, 255) },
+        {
+            if(v.eq(3), { RGBAColor(128, 0, 128, 255) },
+            {
+                if(v.eq(4), { RGBAColor(0, 255, 0, 255) },
+                {
+                    if(v.eq(5), { RGBAColor(255, 0, 0, 255) },
+                    {
+                        if(v.eq(6), { RGBAColor(0, 0, 255, 255) },
+                        { RGBAColor(255, 165, 0, 255) })
+                    })
+                })
+            })
+        })
+    })
+}

@@ -1,0 +1,8 @@
+[package]
+name = "tetris"
+version = "1.0.0"
+main = "tetris.rasm"
+
+[dependencies]
+rasm2d = "0.1"
+uv = "0.1"
