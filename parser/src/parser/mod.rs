@@ -1115,9 +1115,22 @@ impl Parser {
     }
 
     fn try_parse_function_def(
-        &self,
+        &mut self,
     ) -> Result<Option<(Token, Option<String>, Vec<String>, ASTModifiers, usize)>, String> {
         if let Some(matcher_result) = FUNCTION_DEF_MATCHER.match_tokens(self, 0) {
+            // An absent optional group consumes nothing. A partial match consumed
+            // '<', so report the missing '>' and continue parsing at '('.
+            if let Some(types) = matcher_result
+                .group_results("types")
+                .into_iter()
+                .find(|group| group.num_of_matches() == 0 && !group.tokens().is_empty())
+            {
+                self.errors.push(self.error(
+                    types.next_n(),
+                    "Expected '>' after function type parameters".to_string(),
+                ));
+            }
+
             let param_types = matcher_result.group_alphas("type");
             let modifiers_tokens = matcher_result.group_tokens("modifiers");
 
@@ -1433,6 +1446,7 @@ mod tests {
     };
 
     use super::ParserError;
+    use super::test_utils::get_parser;
 
     fn init() {
         // let _ = env_logger::builder().is_test(true).try_init();
@@ -1510,12 +1524,32 @@ mod tests {
     }
 
     #[test]
+    fn unclosed_function_type_parameters() {
+        let (_, errors) = get_parser("fn f<T() {\n}").parse();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].position(), &ASTPosition::new(1, 7));
+        assert!(errors[0].message.contains("Expected '>'"));
+    }
+
+    #[test]
+    fn unclosed_associated_function_type_parameters_preserve_next_function() {
+        let (module, errors) =
+            get_parser("fn before() {}\npub fn List::map<T,U(x: T) {}\nfn after() {}").parse();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].position(), &ASTPosition::new(2, 21));
+        assert_eq!(module.functions.last().unwrap().name, "after");
+    }
+
+    #[test]
     fn function_def_with_type_parameters() {
         let lexer = Lexer::new("fn p<T,T1>() {}".into());
 
         let parser = Parser::new(lexer.collect_vec(), Vec::new());
 
-        let (module, _) = parser.parse();
+        let (module, errors) = parser.parse();
+        assert!(errors.is_empty(), "{errors:?}");
 
         let function_def = ASTFunctionDef {
             name: "p".into(),
