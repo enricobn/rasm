@@ -551,8 +551,31 @@ impl TextMacroEvaluator {
         Ok(result)
     }
 
-    pub fn replace_function_call(&self, source: &str, name: &str, new_name: &str) -> String {
-        source.replace(&format!("$call({}", name), &format!("$call({}", new_name))
+    /// Replaces the name of the function in a $call macro returned by `called_functions`
+    ///
+    /// Only the first call with that name is replaced, because another one in the same line could
+    /// have arguments of different types, so it could be a call to a different function.
+    /// It means that the macros must be replaced in the same order in which they are returned.
+    pub fn replace_function_call(
+        &self,
+        source: &str,
+        call_macro: &TextMacro,
+        new_name: &str,
+    ) -> String {
+        if let Some(MacroParam::Plain(name)) = call_macro.parameters.first() {
+            for (i, call) in source.match_indices("$call(") {
+                let (before, parameters) = source.split_at(i + call.len());
+
+                // the name must end here, otherwise it is only the start of the name of another function
+                if let Some(after) = parameters.trim_start().strip_prefix(name.as_str())
+                    && after.trim_start().starts_with([',', ')'])
+                {
+                    return format!("{before}{new_name}{after}");
+                }
+            }
+        }
+
+        source.to_owned()
     }
 
     fn parse_params(
@@ -1790,6 +1813,28 @@ mod tests {
 
     fn code_gen() -> CodeGenAsm {
         CodeGenAsm::new(AsmOptions::default(), false, false)
+    }
+
+    #[test]
+    fn replace_function_call() {
+        let evaluator = CodeGenC::new(COptions::default(), false, false).get_text_macro_evaluator();
+
+        let mut code =
+            "$call(print, 1); $call(println, 2); $call(println, \"a\"); $call(None<int, str>);"
+                .to_owned();
+
+        let macros = evaluator
+            .get_macros(None, None, &code, &DummyTypeDefProvider::empty())
+            .unwrap();
+
+        for (i, (m, _)) in macros.iter().enumerate() {
+            code = evaluator.replace_function_call(&code, m, &format!("fn_{i}"));
+        }
+
+        assert_eq!(
+            code,
+            "$call(fn_0, 1); $call(fn_1, 2); $call(fn_2, \"a\"); $call(fn_3);"
+        );
     }
 
     #[test]

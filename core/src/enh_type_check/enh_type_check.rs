@@ -1859,7 +1859,7 @@ impl<'a> EnhTypeCheck<'a> {
                         .map(|it| it.to_owned())
                         .collect::<Vec<_>>();
 
-                    for (_m, f) in called_functions.iter() {
+                    for (m, f) in called_functions.iter() {
                         let call = f.to_call(new_function_def).map_err(|it| {
                             dedent!();
                             EnhTypeCheckError::new(
@@ -1887,26 +1887,9 @@ impl<'a> EnhTypeCheck<'a> {
                             })?;
                         debug_i!("old line {}", lines[f.i]);
 
-                        // I don't like the format here, it could not match spaces, but it seems to work
-                        let mut new_function_name = call.function_name.clone();
-                        if let Some(target) = &call.associated_type {
-                            new_function_name = format!("{}::{}", target, new_function_name);
-                        }
-                        if !call.generics.is_empty() {
-                            new_function_name = format!(
-                                "{}<{}>",
-                                new_function_name,
-                                call.generics
-                                    .iter()
-                                    .map(|it| it.to_string())
-                                    .collect::<Vec<_>>()
-                                    .join(",")
-                            )
-                        }
-
                         let new_line = self.evaluator.replace_function_call(
                             &lines[f.i],
-                            &new_function_name,
+                            m,
                             &new_call.function_name,
                         );
 

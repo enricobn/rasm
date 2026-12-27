@@ -1,0 +1,21 @@
+enum Dummy {
+    T,
+    T1
+}
+
+calls(10, 20, "hello")
+printDummy(toDummy(true))
+printDummy(toDummy(false))
+
+// print is the start of println, v is the start of v1, and println is called with two different types
+fn calls(v: int, v1: int, v2: str) /{
+    $call(print, $v); $call(println, $v1); $call(println, $v2);
+}/
+
+fn toDummy(first: bool) -> Dummy /{
+    return $first ? $call(T) : $call(T1);
+}/
+
+fn printDummy(dummy: Dummy) {
+    dummy.match({ println("T") }, { println("T1") })
+}
