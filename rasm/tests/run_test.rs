@@ -820,7 +820,17 @@ fn native_generic_call() {
     run_test_with_target(
         "native_generic_call",
         vec![],
-        "Some(1)\nNone\nOk(20)\nErr(an error)\n",
+        "Some(1)\nNone\nOk(20)\nErr(an error)\nNone\n",
+        CompileTarget::C(COptions::default()),
+    );
+}
+
+#[test]
+fn native_calls_in_line() {
+    run_test_with_target(
+        "native_calls_in_line",
+        vec![],
+        "1020\nhello\nT\nT1\n",
         CompileTarget::C(COptions::default()),
     );
 }
